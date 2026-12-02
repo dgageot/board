@@ -59,6 +59,70 @@ func TestCommitsAndIndividualDiffs(t *testing.T) {
 	assert.Equal(t, before, after)
 }
 
+func TestReviewFollowsRebaseOntoLocalDefaultBranch(t *testing.T) {
+	repo := initRepoWithCommit(t)
+	gitInDir(t, repo, "branch", "-M", "trunk")
+	gitInDir(t, repo, "remote", "add", "origin", "https://example.com/canonical.git")
+	const remoteRef = "refs/remotes/origin/trunk"
+	gitInDir(t, repo, "update-ref", remoteRef, "HEAD")
+	gitInDir(t, repo, "symbolic-ref", "refs/remotes/origin/HEAD", remoteRef)
+	worktree := filepath.Join(t.TempDir(), "task")
+	gitInDir(t, repo, "worktree", "add", "-b", "task", worktree, remoteRef)
+
+	const subject = "Task change"
+	original := commitFile(t, worktree, "task.txt", "task\n", subject)
+	localBase := commitFile(t, repo, "base.txt", "local base update\n", "Advance local trunk")
+	commits, err := Commits(worktree)
+	require.NoError(t, err)
+	assert.Equal(t, []Commit{{Hash: original, Subject: subject}}, commits)
+
+	gitInDir(t, worktree, "-c", "user.email=board@test", "-c", "user.name=board", "-c", "commit.gpgsign=false", "rebase", "trunk")
+	head, err := runGit(worktree, "rev-parse", "HEAD")
+	require.NoError(t, err)
+	rebased := strings.TrimSpace(head)
+	require.NotEqual(t, original, rebased)
+	commitFile(t, repo, "later.txt", "newer local work\n", "Advance local trunk again")
+
+	commits, err = Commits(worktree)
+	require.NoError(t, err)
+	assert.Equal(t, []Commit{{Hash: rebased, Subject: subject}}, commits)
+
+	diff, err := Diff(worktree)
+	require.NoError(t, err)
+	assert.Contains(t, diff, "+task")
+	assert.NotContains(t, diff, "base.txt")
+	assert.NotContains(t, diff, "later.txt")
+
+	diff, err = CommitDiff(worktree, rebased)
+	require.NoError(t, err)
+	assert.Contains(t, diff, "+task")
+	for _, hash := range []string{original, localBase} {
+		_, err := CommitDiff(worktree, hash)
+		assert.ErrorIs(t, err, ErrCommitNotFound)
+	}
+}
+
+func TestReviewUsesRemoteWhenLocalDefaultBranchDiverges(t *testing.T) {
+	repo := initRepoWithCommit(t)
+	gitInDir(t, repo, "branch", "-M", "main")
+	gitInDir(t, repo, "checkout", "-b", "task")
+	base := commitFile(t, repo, "upstream.txt", "upstream\n", "Advance upstream")
+	gitInDir(t, repo, "update-ref", "refs/remotes/origin/main", base)
+	const subject = "Task change"
+	task := commitFile(t, repo, "task.txt", "task\n", subject)
+	gitInDir(t, repo, "checkout", "main")
+	commitFile(t, repo, "local.txt", "local\n", "Diverge local main")
+	gitInDir(t, repo, "checkout", "task")
+
+	commits, err := Commits(repo)
+	require.NoError(t, err)
+	assert.Equal(t, []Commit{{Hash: task, Subject: subject}}, commits)
+	diff, err := Diff(repo)
+	require.NoError(t, err)
+	assert.Contains(t, diff, "+task")
+	assert.NotContains(t, diff, "upstream.txt")
+}
+
 func TestCommitsExcludeUpstreamHistoryAndShowMergeAgainstFirstParent(t *testing.T) {
 	repo := initRepoWithCommit(t)
 	gitInDir(t, repo, "branch", "upstream")

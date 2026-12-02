@@ -17,8 +17,8 @@ type Commit struct {
 // ErrCommitNotFound means the requested commit is not part of the worktree's changes.
 var ErrCommitNotFound = errors.New("commit not found in worktree")
 
-// Commits lists commits reachable from HEAD but not the upstream default branch,
-// oldest first. Upstream commits brought in by a merge are excluded.
+// Commits lists commits reachable from HEAD but not the review branch (or
+// explicit base), oldest first. Base commits brought in by a merge are excluded.
 func Commits(worktree string, bases ...string) ([]Commit, error) {
 	commits := make([]Commit, 0)
 	if _, err := os.Stat(worktree); err != nil {
@@ -28,10 +28,7 @@ func Commits(worktree string, bases ...string) ([]Commit, error) {
 		return nil, err
 	}
 
-	base := UpstreamBase(worktree)
-	if len(bases) > 0 && bases[0] != "" {
-		base = bases[0]
-	}
+	base := reviewBase(worktree, bases)
 	out, err := runGit(worktree, "log", "--topo-order", "--reverse", "--no-decorate", "--no-notes", "--no-show-signature",
 		"-z", "--format=%H%x00%s", "HEAD", "--not", base, "--")
 	if err != nil {

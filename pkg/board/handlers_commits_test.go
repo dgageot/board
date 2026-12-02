@@ -47,6 +47,7 @@ func TestCommitRoutes(t *testing.T) {
 		t.Helper()
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 		return rec
 	}
 

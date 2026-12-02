@@ -27,9 +27,9 @@ func RemoveWorktree(repoPath, worktreePath, branch string) {
 	_ = cmd.Run()
 }
 
-// Diff returns the full diff of all changes in the worktree relative to the
-// merge-base with the upstream default branch. This includes committed,
-// staged, unstaged, and untracked files. It never mutates the worktree.
+// Diff returns the full diff of all changes in the worktree relative to its
+// merge base with the review branch (or an explicit base). This includes
+// committed, staged, unstaged, and untracked files. It never mutates the worktree.
 func Diff(worktree string, bases ...string) (string, error) {
 	// The worktree may not exist yet while the agent is still starting up and
 	// docker-agent has not created it. Report no changes rather than an error.
@@ -37,11 +37,7 @@ func Diff(worktree string, bases ...string) (string, error) {
 		return "", nil
 	}
 
-	ref := UpstreamBase(worktree)
-	if len(bases) > 0 && bases[0] != "" {
-		ref = bases[0]
-	}
-	base, err := runGit(worktree, "merge-base", "HEAD", ref)
+	base, err := runGit(worktree, "merge-base", "HEAD", reviewBase(worktree, bases))
 	if err != nil {
 		return "", err
 	}
@@ -128,8 +124,30 @@ func IsRepo(path string) bool {
 	return cmd.Run() == nil
 }
 
-// UpstreamBase returns the ref worktrees branch from and diffs compare against:
-// the default branch of the repository's upstream remote, as "<remote>/<branch>".
+// reviewBase uses the local default branch when it extends the remote-tracking
+// branch, so rebasing onto it before pushing does not add base commits to the
+// review. Only its history already shared with the worktree affects the review.
+func reviewBase(dir string, bases []string) string {
+	if len(bases) > 0 && bases[0] != "" {
+		return bases[0] // Archived tasks retain their recorded base.
+	}
+
+	upstream := UpstreamBase(dir)
+	_, branch, _ := strings.Cut(upstream, "/")
+	remote := "refs/remotes/" + upstream
+	local := "refs/heads/" + branch
+	if _, err := runGit(dir, "merge-base", "--is-ancestor", remote, local); err != nil {
+		return remote
+	}
+	// If the worktree is on the default branch itself, review against upstream.
+	if head, _ := runGit(dir, "symbolic-ref", "--quiet", "HEAD"); strings.TrimSpace(head) == local {
+		return remote
+	}
+	return local
+}
+
+// UpstreamBase returns the default branch of the repository's upstream remote
+// as "<remote>/<branch>". Board starts new worktrees from this ref.
 //
 // Remote names are not universal: some users keep the canonical repo as
 // "origin" and never add a fork remote, while others name the canonical repo

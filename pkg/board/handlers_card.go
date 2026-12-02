@@ -285,6 +285,7 @@ func (b *Board) handleJumpCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Board) handleDiffCard(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	card, ok := b.getCard(w, r)
 	if !ok {
 		return
@@ -310,6 +311,7 @@ func (b *Board) handleDiffCard(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Board) handleCardCommits(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	card, ok := b.getCard(w, r)
 	if !ok {
 		return
