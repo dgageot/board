@@ -1446,7 +1446,6 @@ const DIFF_FILES_PER_FRAME = 5;
 let diffRenderToken = 0;
 let diffSessionToken = 0;
 let diffCardId = null;
-let diffCommits = [];
 let diffExplorerVisible = localStorage.getItem("diff-explorer") !== "false";
 
 function updateDiffExplorer() {
@@ -1490,8 +1489,9 @@ function revealDiffFile(index) {
 function updateDiffCommitNavigation() {
   const selector = document.getElementById("diff-commit-select");
   const index = selector.selectedIndex;
-  document.getElementById("diff-commit-prev").disabled = index <= 1;
-  document.getElementById("diff-commit-next").disabled = diffCommits.length === 0 || index === diffCommits.length;
+  const firstCommitIndex = selector.options[0]?.value === "" ? 1 : 0;
+  document.getElementById("diff-commit-prev").disabled = index <= firstCommitIndex;
+  document.getElementById("diff-commit-next").disabled = index < 0 || index >= selector.options.length - 1;
 }
 
 document.getElementById("diff-commit-select").addEventListener("change", () => {
@@ -1511,17 +1511,22 @@ for (const [id, step] of [["diff-commit-prev", -1], ["diff-commit-next", 1]]) {
 async function loadDiffCommits(cardId, token) {
   const status = document.getElementById("diff-commit-status");
   try {
-    const commits = await API.cardCommits(cardId);
+    const { commits, hasUncommittedChanges } = await API.cardCommits(cardId);
     if (token !== diffSessionToken) return;
-    diffCommits = commits;
     const selector = document.getElementById("diff-commit-select");
+    if (hasUncommittedChanges) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "All changes (including uncommitted)";
+      selector.append(option);
+    }
     for (const [index, commit] of commits.entries()) {
       const option = document.createElement("option");
       option.value = commit.hash;
       option.textContent = `${index + 1}. ${commit.hash.slice(0, 7)} ${commit.subject}`;
       selector.append(option);
     }
-    selector.disabled = commits.length === 0;
+    selector.disabled = selector.options.length <= 1;
     status.textContent = commits.length ? `${commits.length} commit${commits.length === 1 ? "" : "s"} · oldest first` : "No commits yet";
     updateDiffCommitNavigation();
   } catch {
@@ -1532,30 +1537,35 @@ async function loadDiffCommits(cardId, token) {
 async function openDiffDialog(cardId, title) {
   const dialog = document.getElementById("diff-dialog");
   diffCardId = cardId;
-  diffCommits = [];
+  ++diffRenderToken;
   const session = ++diffSessionToken;
   const selector = document.getElementById("diff-commit-select");
-  selector.innerHTML = '<option value="">All changes (including uncommitted)</option>';
+  selector.innerHTML = "";
   selector.disabled = true;
   document.getElementById("diff-commit-status").textContent = "Loading commits…";
   updateDiffCommitNavigation();
   document.getElementById("diff-title").textContent = title;
   document.getElementById("diff-project").textContent =
     cards.find((c) => c.id === cardId)?.project || "";
+  resetDiffView();
   dialog.showModal();
-  void loadDiffCommits(cardId, session);
-  await loadDiffSelection();
+  await loadDiffCommits(cardId, session);
+  if (session === diffSessionToken) await loadDiffSelection();
+}
+
+function resetDiffView() {
+  const container = document.getElementById("diff-container");
+  container.innerHTML = `<div class="diff-loading">Loading diff…</div>`;
+  container.scrollTop = 0;
+  document.getElementById("diff-file-tree").innerHTML = "";
+  return container;
 }
 
 async function loadDiffSelection() {
   const cardId = diffCardId;
   if (!cardId) return;
   const commit = document.getElementById("diff-commit-select").value;
-  const container = document.getElementById("diff-container");
-  container.innerHTML = `<div class="diff-loading">Loading diff…</div>`;
-  container.scrollTop = 0;
-  document.getElementById("diff-file-tree").innerHTML = "";
-
+  const container = resetDiffView();
   const token = ++diffRenderToken;
 
   try {
@@ -1783,7 +1793,6 @@ document.getElementById("diff-dialog").addEventListener("close", () => {
   diffRenderToken++;
   diffSessionToken++;
   diffCardId = null;
-  diffCommits = [];
   document.getElementById("diff-commit-select").innerHTML = "";
   document.getElementById("diff-container").innerHTML = "";
   document.getElementById("diff-file-tree").innerHTML = "";

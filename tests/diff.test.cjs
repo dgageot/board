@@ -94,11 +94,11 @@ function diffHarness(preference = null, storageFails = false) {
       this.attributes = {};
       this.listeners = {};
       this.innerHTML = '';
-      this.selectedIndex = 0;
       this.value = '';
     }
     get innerHTML() { return this.html; }
     set innerHTML(value) { this.html = value; this.children = []; }
+    get options() { return this.children; }
     addEventListener(type, listener) { this.listeners[type] = listener; }
     setAttribute(name, value) { this.attributes[name] = value; }
     removeAttribute(name) { delete this.attributes[name]; }
@@ -118,6 +118,16 @@ function diffHarness(preference = null, storageFails = false) {
     showModal() { this.open = true; }
     close() { this.open = false; this.listeners.close?.(); }
   }
+  class Select extends Element {
+    set innerHTML(value) { super.innerHTML = value; this.selectedIndex = -1; }
+    get value() { return this.options[this.selectedIndex]?.value ?? ''; }
+    set value(value) { this.selectedIndex = this.options.findIndex((option) => option.value === value); }
+    append(option) {
+      super.append(option);
+      if (this.selectedIndex === -1) this.selectedIndex = 0;
+    }
+  }
+  elements.set('diff-commit-select', new Select('select'));
   const getElementById = (id) => {
     if (!elements.has(id) && !/^diff-file-\d+$/.test(id)) elements.set(id, new Element());
     return elements.get(id);
@@ -138,7 +148,10 @@ function diffHarness(preference = null, storageFails = false) {
     },
     requestAnimationFrame: (callback) => frames.push(callback),
     cards: [],
-    API: { diffCard: async () => ({ diff: '' }), cardCommits: async () => [] },
+    API: {
+      diffCard: async () => ({ diff: '' }),
+      cardCommits: async () => ({ commits: [], hasUncommittedChanges: false }),
+    },
   });
   function buttons() {
     const collect = (node) => node.children.flatMap((child) => child.tag === 'button' ? [child] : collect(child));
@@ -267,58 +280,87 @@ test('cached diff counts include all hunks and preserve collapse and truncation 
   assert.equal(files[1].lineCount, 0);
 });
 
-test('commit selector lists commits safely and navigates oldest first', async () => {
+test('a clean worktree shows only commits and opens the oldest commit', async () => {
   const h = diffHarness();
   const commits = [{ hash: 'a'.repeat(40), subject: '<script>first</script>' }, { hash: 'b'.repeat(40), subject: 'Second' }];
-  h.context.API.cardCommits = async () => commits;
+  h.context.API.cardCommits = async () => ({ commits, hasUncommittedChanges: false });
   const calls = [];
   h.context.API.diffCard = async (card, hash) => { calls.push([card, hash]); return { diff: '' }; };
   await h.context.openDiffDialog('a', 'A');
   const selector = h.get('diff-commit-select');
   assert.equal(selector.disabled, false);
-  assert.equal(selector.children[0].textContent, '1. aaaaaaa <script>first</script>');
-  assert.equal(selector.children[0].innerHTML, '');
+  assert.deepEqual(selector.options.map((option) => option.value), commits.map((commit) => commit.hash));
+  assert.equal(selector.options[0].textContent, '1. aaaaaaa <script>first</script>');
+  assert.equal(selector.options[0].innerHTML, '');
   assert.equal(h.get('diff-commit-status').textContent, '2 commits · oldest first');
   assert.equal(h.get('diff-commit-prev').disabled, true);
   assert.equal(h.get('diff-commit-next').disabled, false);
-  selector.selectedIndex = 1;
-  selector.value = commits[0].hash;
-  await h.context.loadDiffSelection();
-  h.context.updateDiffCommitNavigation();
-  assert.deepEqual(calls.at(-1), ['a', commits[0].hash]);
+  assert.deepEqual(calls, [['a', commits[0].hash]]);
+  assert.match(h.get('diff-container').innerHTML, /This commit has no file changes/);
+  h.get('diff-commit-next').listeners.click();
+  assert.equal(selector.value, commits[1].hash);
+  assert.deepEqual(calls.at(-1), ['a', commits[1].hash]);
+  assert.equal(h.get('diff-commit-next').disabled, true);
+  assert.equal(h.get('diff-commit-prev').disabled, false);
+  h.get('diff-commit-prev').listeners.click();
+  assert.equal(selector.value, commits[0].hash);
+});
+
+test('uncommitted work keeps the All changes option, even before the first commit', async () => {
+  const h = diffHarness();
+  const commits = [{ hash: 'a'.repeat(40), subject: 'First' }];
+  h.context.API.cardCommits = async () => ({ commits, hasUncommittedChanges: true });
+  const calls = [];
+  h.context.API.diffCard = async (card, hash) => { calls.push([card, hash]); return { diff: sampleDiff(1) }; };
+  const selector = h.get('diff-commit-select');
+  await h.context.openDiffDialog('a', 'A');
+  assert.equal(selector.disabled, false);
+  assert.deepEqual(selector.options.map((option) => option.value), ['', commits[0].hash]);
+  assert.equal(selector.options[0].textContent, 'All changes (including uncommitted)');
+  assert.deepEqual(calls, [['a', '']]);
   assert.equal(h.get('diff-commit-prev').disabled, true);
   assert.equal(h.get('diff-commit-next').disabled, false);
   h.get('diff-commit-next').listeners.click();
-  assert.equal(selector.selectedIndex, 2);
+  assert.deepEqual(calls.at(-1), ['a', commits[0].hash]);
+  assert.equal(h.get('diff-commit-prev').disabled, true);
   assert.equal(h.get('diff-commit-next').disabled, true);
-  h.get('diff-commit-prev').listeners.click();
-  assert.equal(selector.selectedIndex, 1);
   selector.value = '';
-  await h.context.loadDiffSelection();
+  selector.listeners.change();
   assert.deepEqual(calls.at(-1), ['a', '']);
+
+  commits.length = 0;
+  await h.context.openDiffDialog('b', 'B');
+  assert.equal(selector.disabled, true);
+  assert.deepEqual(selector.options.map((option) => option.value), ['']);
+  assert.deepEqual(calls.at(-1), ['b', '']);
 });
 
 test('late commit lists cannot populate a closed or different card', async () => {
   const h = diffHarness();
   const resolve = [];
   h.context.API.cardCommits = () => new Promise((done) => resolve.push(done));
-  await h.context.openDiffDialog('a', 'A');
-  await h.context.openDiffDialog('b', 'B');
-  resolve[0]([{ hash: 'a'.repeat(40), subject: 'Stale' }]);
-  await Promise.resolve();
-  assert.equal(h.get('diff-commit-select').children.length, 0);
+  const first = h.context.openDiffDialog('a', 'A');
+  const second = h.context.openDiffDialog('b', 'B');
+  resolve[0]({ commits: [{ hash: 'a'.repeat(40), subject: 'Stale' }], hasUncommittedChanges: true });
+  await first;
+  assert.equal(h.get('diff-commit-select').options.length, 0);
   h.get('diff-dialog').listeners.close();
-  resolve[1]([{ hash: 'b'.repeat(40), subject: 'Closed' }]);
-  await Promise.resolve();
-  assert.equal(h.get('diff-commit-select').children.length, 0);
+  resolve[1]({ commits: [{ hash: 'b'.repeat(40), subject: 'Closed' }], hasUncommittedChanges: true });
+  await second;
+  assert.equal(h.get('diff-commit-select').options.length, 0);
 });
 
 test('late diffs cannot overwrite a newer commit selection', async () => {
   const h = diffHarness();
+  const hash = 'a'.repeat(40);
+  h.context.API.cardCommits = async () => ({ commits: [{ hash, subject: 'First' }], hasUncommittedChanges: true });
   const resolve = [];
-  h.context.API.diffCard = () => new Promise((done) => resolve.push(done));
+  let signalRequest;
+  const requested = new Promise((done) => { signalRequest = done; });
+  h.context.API.diffCard = () => new Promise((done) => { resolve.push(done); signalRequest(); });
   const opened = h.context.openDiffDialog('a', 'A');
-  h.get('diff-commit-select').value = 'a'.repeat(40);
+  await requested;
+  h.get('diff-commit-select').value = hash;
   const selected = h.context.loadDiffSelection();
   resolve[1]({ diff: sampleDiff(1) });
   await selected;
@@ -329,15 +371,22 @@ test('late diffs cannot overwrite a newer commit selection', async () => {
   assert.equal(h.get('diff-container').innerHTML, current);
 });
 
-test('empty commits and commit list failures do not hide the combined diff', async () => {
+test('empty worktrees have no options, and commit list failures fall back to the combined diff', async () => {
   const h = diffHarness();
-  h.context.API.cardCommits = async () => { throw new Error('Unavailable'); };
   await h.context.openDiffDialog('a', 'A');
-  assert.equal(h.get('diff-commit-status').textContent, 'Could not load commits');
+  const selector = h.get('diff-commit-select');
+  assert.equal(selector.options.length, 0);
+  assert.equal(selector.disabled, true);
   assert.match(h.get('diff-container').innerHTML, /No changes/);
-  h.get('diff-commit-select').value = 'a'.repeat(40);
-  await h.context.loadDiffSelection();
-  assert.match(h.get('diff-container').innerHTML, /This commit has no file changes/);
+
+  h.context.API.cardCommits = async () => { throw new Error('Unavailable'); };
+  h.context.API.diffCard = async (_, hash) => {
+    assert.equal(hash, '');
+    return { diff: sampleDiff(1) };
+  };
+  await h.context.openDiffDialog('b', 'B');
+  assert.equal(h.get('diff-commit-status').textContent, 'Could not load commits');
+  assert.match(h.get('diff-container').innerHTML, /1 file changed/);
 });
 
 test('file changes distinguish additions and deletions from edits using git metadata', (t) => {

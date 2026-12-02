@@ -21,11 +21,12 @@ left-hand file explorer; this preference is remembered. Expand folders and
 select a changed file to jump to its diff. Files are color-coded: green **A**
 for added, red **D** for deleted, and amber **M** for modified. The commit selector
 lists the worktree's commits, oldest first; select a commit or use **Previous**/**Next** to
-review them individually. **All changes** returns to the combined diff,
-including uncommitted work. Reopen **Diff** after a rebase to review the
-current worktree and rewritten commits. Board uses the locally stored upstream
-default branch, or the corresponding local branch if it extends upstream, so
-rebasing onto that local branch doesn't show its commits as task changes.
+review them individually. When the worktree has uncommitted changes, **All changes**
+shows the combined diff. Otherwise, the diff opens on the first commit, if any.
+Reopen **Diff** after a rebase to review the current worktree and rewritten commits.
+Board uses the locally stored upstream default branch, or the corresponding local
+branch if it extends upstream, so rebasing onto that local branch doesn't show its
+commits as task changes.
 Opening a diff does not fetch from the remote.
 
 ## Project instructions

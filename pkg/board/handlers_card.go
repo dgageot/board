@@ -310,6 +310,11 @@ func (b *Board) handleDiffCard(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"diff": diff})
 }
 
+type cardCommitsResponse struct {
+	Commits               []git.Commit `json:"commits"`
+	HasUncommittedChanges bool         `json:"hasUncommittedChanges"`
+}
+
 func (b *Board) handleCardCommits(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	card, ok := b.getCard(w, r)
@@ -322,7 +327,12 @@ func (b *Board) handleCardCommits(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, commits)
+	dirty, err := git.HasUncommittedChanges(card.Worktree)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, cardCommitsResponse{Commits: commits, HasUncommittedChanges: dirty})
 }
 
 // handlePRStatus reports the merge/CI status of a card's pull request, fetched

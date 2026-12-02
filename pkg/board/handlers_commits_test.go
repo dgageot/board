@@ -33,7 +33,6 @@ func TestCommitRoutes(t *testing.T) {
 	run("add", ".")
 	run("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-m", "One change")
 	hash := run("rev-parse", "HEAD")
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "file.txt"), []byte("dirty\n"), 0o644))
 
 	b, store := newTestBoard(t)
 	require.NoError(t, store.SeedColumns(defaultColumns))
@@ -51,13 +50,27 @@ func TestCommitRoutes(t *testing.T) {
 		return rec
 	}
 
-	rec := request("/api/cards/c1/commits")
-	require.Equal(t, http.StatusOK, rec.Code)
-	var commits []git.Commit
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &commits))
-	assert.Equal(t, []git.Commit{{Hash: hash, Subject: "One change"}}, commits)
+	checkCommits := func(dirty bool) {
+		t.Helper()
+		rec := request("/api/cards/c1/commits")
+		require.Equal(t, http.StatusOK, rec.Code)
+		var response cardCommitsResponse
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+		assert.Equal(t, []git.Commit{{Hash: hash, Subject: "One change"}}, response.Commits)
+		assert.Equal(t, dirty, response.HasUncommittedChanges)
+	}
 
-	rec = request("/api/cards/c1/diff?commit=" + hash)
+	checkCommits(false)
+	untracked := filepath.Join(repo, "new.txt")
+	require.NoError(t, os.WriteFile(untracked, nil, 0o600))
+	checkCommits(true)
+	require.NoError(t, os.Remove(untracked))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "file.txt"), []byte("dirty\n"), 0o644))
+	checkCommits(true)
+	run("add", "file.txt")
+	checkCommits(true)
+
+	rec := request("/api/cards/c1/diff?commit=" + hash)
 	require.Equal(t, http.StatusOK, rec.Code)
 	var diff map[string]string
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &diff))
@@ -87,7 +100,7 @@ func TestCommitRoutesMissingWorktree(t *testing.T) {
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cards/c1/commits", http.NoBody))
 	assert.Equal(t, http.StatusOK, rec.Code)
-	assert.JSONEq(t, "[]", rec.Body.String())
+	assert.JSONEq(t, `{"commits":[],"hasUncommittedChanges":false}`, rec.Body.String())
 }
 
 func TestArchivedTaskKeepsOriginalDiffBase(t *testing.T) {
@@ -120,9 +133,10 @@ func TestArchivedTaskKeepsOriginalDiffBase(t *testing.T) {
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/cards/archived/commits", http.NoBody))
 			require.Equal(t, http.StatusOK, rec.Code)
-			var commits []git.Commit
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &commits))
-			assert.Equal(t, []git.Commit{{Hash: hash, Subject: "Task"}}, commits)
+			var response cardCommitsResponse
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &response))
+			assert.Equal(t, []git.Commit{{Hash: hash, Subject: "Task"}}, response.Commits)
+			assert.False(t, response.HasUncommittedChanges)
 			for _, path := range []string{"/api/cards/archived/diff", "/api/cards/archived/diff?commit=" + hash} {
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, http.NoBody))

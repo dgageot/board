@@ -59,6 +59,19 @@ func Diff(worktree string, bases ...string) (string, error) {
 	return runGitEnv(worktree, env, "diff", strings.TrimSpace(base))
 }
 
+// HasUncommittedChanges reports staged, unstaged, and untracked changes.
+func HasUncommittedChanges(worktree string) (bool, error) {
+	if _, err := os.Stat(worktree); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	out, err := runGit(worktree, "--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=none")
+	return out != "", err
+}
+
 // copyIndex copies the worktree's git index to a temporary file and returns
 // its path and a cleanup func. A missing index (fresh repository) yields an
 // empty temporary index.
